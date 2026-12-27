@@ -1,7 +1,8 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/CCScheduler.hpp>
-#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PauseLayer.hpp>
+#include <Geode/ui/GeodeUI.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/utils/Keyboard.hpp>
@@ -29,9 +30,9 @@
 
 using namespace geode::prelude;
 
-// Lee el DualSense (PS5) directamente por USB o Bluetooth, sin Steam Input.
-// Si ya hay un mando XInput (Steam Input / DS4Windows), el juego lo maneja
-// solo y el mod no repite los botones.
+// Reads the DualSense directly over USB or Bluetooth, without Steam Input.
+// If an XInput pad is present (Steam Input / DS4Windows), the game already
+// handles it, so buttons are not sent a second time.
 namespace pad {
     using Clock = std::chrono::steady_clock;
 
@@ -50,8 +51,8 @@ namespace pad {
 
     float wantedRumble = 0.f;
     float sentRumble = 0.f;
-    uint8_t color[3] = { 255, 200, 0 };  // amarillo al conectar
-    bool changed = true;       // hay luz o sonido por enviar
+    uint8_t color[3] = { 255, 200, 0 };  // yellow on connect
+    bool changed = true;       // lights or audio settings pending
     bool needLightSetup = true;
 
     enum Button {
@@ -71,7 +72,7 @@ namespace pad {
         CONTROLLER_LTHUMBSTICK_LEFT, CONTROLLER_LTHUMBSTICK_RIGHT,
         CONTROLLER_RTHUMBSTICK_UP, CONTROLLER_RTHUMBSTICK_DOWN,
         CONTROLLER_RTHUMBSTICK_LEFT, CONTROLLER_RTHUMBSTICK_RIGHT,
-        KEY_None  // boton del touchpad
+        KEY_None  // touchpad click
     };
 
     bool held[Count] = {};
@@ -89,15 +90,17 @@ namespace pad {
         return Mod::get()->getSettingValue<bool>(key);
     }
 
-    // record nuevo: parpadeo dorado
+    // new best: gold blink
     Clock::time_point blinkEnd{};
     bool blinking = false;
     bool blinkOn = false;
-    // brillo segun la musica (1 = brillo completo)
+    // music brightness (1 = full)
     float brightness = 1.f;
+    float progressLevel = 1.f;
+    int coinCount = 0;
     float musicPeak = 0.3f;
     float musicAverage = 0.f;
-    // deslizar el dedo por el touchpad
+    // touchpad swipe state
     bool touching = false;
     int touchId = 0;
     int touchX = 0;
@@ -106,13 +109,13 @@ namespace pad {
     float touchDY = 0.f;
 
     void blink(int milliseconds) {
-        if (!option("luces") || !option("record")) return;
+        if (!option("lights") || !option("light-best")) return;
         blinkEnd = Clock::now() + std::chrono::milliseconds(milliseconds);
         blinking = changed = true;
     }
 
     void flash(uint8_t r, uint8_t g, uint8_t b, int milliseconds) {
-        if (!option("eventos")) return;
+        if (!option("light-events")) return;
         flashColor[0] = r;
         flashColor[1] = g;
         flashColor[2] = b;
@@ -154,7 +157,7 @@ namespace pad {
     }
 
     void send(Button button, bool down) {
-        // con el puntito activo, X SOLO hace clic: no se manda el boton al juego
+        // with the pointer active, Cross only clicks
         if (button == Cross) {
             if (!down && mouseDown) {
                 mouseClick(false);
@@ -165,16 +168,16 @@ namespace pad {
                 return;
             }
         }
-        // en los menus las palancas son solo para el puntito
+        // in menus the sticks only drive the pointer
         if (down && button >= LUp && button <= RRight && inMenu()) return;
 
         if (!inMenu()) {
             auto layer = PlayLayer::get();
             if (button == Touch) {
-                if (down && option("reiniciar")) layer->resetLevel();
+                if (down && option("touch-restart")) layer->resetLevel();
                 return;
             }
-            if ((button == L1 || button == R1) && layer->m_isPracticeMode && option("practica")) {
+            if ((button == L1 || button == R1) && layer->m_isPracticeMode && option("practice-buttons")) {
                 if (down && layer->m_player1 && !layer->m_player1->m_isDead) {
                     if (button == R1) layer->markCheckpoint();
                     else layer->removeCheckpoint(false);
@@ -256,12 +259,12 @@ namespace pad {
         input.assign(caps.InputReportByteLength, 0);
         output.assign(caps.OutputReportByteLength, 0);
         if (bluetooth) {
-            // pedir este informe activa el modo completo por Bluetooth
+            // requesting this report enables full mode over Bluetooth
             uint8_t feature[128] = { 0x05 };
             ULONG size = caps.FeatureReportByteLength;
             if (size > 0 && size <= sizeof(feature)) HidD_GetFeature(device, feature, size);
         }
-        log::info("DualSense conectado por {}", bluetooth ? "Bluetooth" : "USB");
+        log::info("DualSense connected over {}", bluetooth ? "Bluetooth" : "USB");
         return true;
     }
 
@@ -314,14 +317,14 @@ namespace pad {
         set(R3, b & 0x80);
         set(Touch, input[buttons + 2] & 0x02);
 
-        // dedo sobre el touchpad (solo en el informe completo)
+        // finger position (full report only)
         size_t finger = input[0] == 0x31 ? 34 : 33;
         if ((input[0] == 0x31 || !bluetooth) && length >= finger + 4) {
             bool down = !(input[finger] & 0x80);
             int id = input[finger] & 0x7F;
             int x = input[finger + 1] | ((input[finger + 2] & 0x0F) << 8);
             int y = (input[finger + 2] >> 4) | (input[finger + 3] << 4);
-            if (down && touching && id == touchId && option("deslizar")) {
+            if (down && touching && id == touchId && option("touch-pointer")) {
                 touchDX += (x - touchX) / 1920.f;
                 touchDY += (y - touchY) / 1080.f;
             }
@@ -331,15 +334,15 @@ namespace pad {
             touchY = y;
         }
 
-        // aviso de bateria baja
+        // low battery warning
         size_t status = input[0] == 0x31 ? 54 : 53;
         if ((input[0] == 0x31 || !bluetooth) && length > status) {
             int level = input[status] & 0x0F;
             int charging = input[status] >> 4;
             if (charging != 0) batteryWarned = false;
-            else if (level <= 1 && !batteryWarned && option("bateria")) {
+            else if (level <= 1 && !batteryWarned && option("battery-warning")) {
                 batteryWarned = true;
-                Notification::create("Control PS5: bateria baja", NotificationIcon::Warning)->show();
+                Notification::create("PS5 controller: low battery", NotificationIcon::Warning)->show();
             }
         }
         set(Up, hat == 7 || hat == 0 || hat == 1);
@@ -359,7 +362,7 @@ namespace pad {
         set(RUp, ry < -zone);
         set(RDown, ry > zone);
 
-        // cualquiera de las dos palancas mueve el cursor en los menus
+        // either stick moves the pointer in menus
         auto dead = [](float v) { return v > 0.2f || v < -0.2f ? v : 0.f; };
         stickX = dead(lx) + dead(rx);
         stickY = dead(ly) + dead(ry);
@@ -418,21 +421,21 @@ namespace pad {
         }
         else output[0] = 0x02;
 
-        output[start] = 0x03;       // activar motores
-        output[start + 2] = motor;  // derecho
-        output[start + 3] = motor;  // izquierdo
+        output[start] = 0x03;       // enable motors
+        output[start + 2] = motor;  // right
+        output[start + 3] = motor;  // left
 
-        // barra de luz junto al panel tactil (apagada si se desactivan las luces)
+        // light bar (off when lights are disabled)
         if (bluetooth && needLightSetup) {
             output[start + 38] = 0x02;
             output[start + 41] = 0x02;
         }
         output[start + 1] |= 0x04;
-        if (option("luces")) {
+        if (option("lights")) {
             uint8_t const gold[3] = { 255, 180, 0 };
             uint8_t const off[3] = { 0, 0, 0 };
             uint8_t const* shown = color;
-            float level = brightness;
+            float level = option("light-progress") && PlayLayer::get() ? progressLevel : brightness;
             if (blinking) { shown = blinkOn ? gold : off; level = 1.f; }
             else if (flashing) { shown = flashColor; level = 1.f; }
             for (int i = 0; i < 3; ++i) {
@@ -440,14 +443,14 @@ namespace pad {
             }
         }
 
-        // 5 lucecitas: progreso del nivel
+        // 5 player LEDs
         output[start + 1] |= 0x10;
         output[start + 43] = leds;
 
-        // mandar el audio USB al altavoz del control
-        if (!bluetooth && Mod::get()->getSettingValue<bool>("sonido")) {
-            output[start] |= 0xA0;       // volumen y ruta de audio
-            output[start + 1] |= 0x80;   // ganancia del altavoz
+        // route USB audio to the controller speaker
+        if (!bluetooth && Mod::get()->getSettingValue<bool>("sounds")) {
+            output[start] |= 0xA0;       // volume and audio path
+            output[start + 1] |= 0x80;   // speaker gain
             output[start + 5] = 0x64;
             output[start + 7] = 0x30;
             output[start + 37] = 0x02;
@@ -468,7 +471,7 @@ namespace pad {
         changed = needLightSetup = false;
     }
 
-    // --- Puntito que reemplaza al mouse en los menus ---
+    // --- On-screen pointer for menus ---
     CCDrawNode* dot = nullptr;
     POINT lastPoint{};
     float restX = 0.f;
@@ -482,7 +485,7 @@ namespace pad {
         if (!dotActive) return;
         dotActive = false;
         if (dot) dot->setVisible(false);
-        // jugando, el propio juego decide si se ve el mouse
+        // during gameplay the game controls mouse visibility
         if (inMenu()) showMouse(true);
     }
 
@@ -506,13 +509,13 @@ namespace pad {
             if (!moving) return;
             dotActive = true;
         }
-        // si mueven el mouse de verdad, vuelve el mouse normal
+        // moving the real mouse restores it
         else if (point.x != lastPoint.x || point.y != lastPoint.y) {
             stopDot();
             return;
         }
 
-        // guardar las fracciones de pixel para que se mueva suave
+        // keep sub-pixel remainders for smooth movement
         float const speed = area.bottom * 1.1f;
         restX += stickX * speed * dt + dx * area.right * 1.2f;
         restY += stickY * speed * dt + dy * area.bottom * 1.2f;
@@ -521,7 +524,7 @@ namespace pad {
         restX -= stepX;
         restY -= stepY;
 
-        // el puntito no puede salirse de la ventana del juego
+        // keep the pointer inside the game window
         ScreenToClient(window, &point);
         point.x += stepX;
         point.y += stepY;
@@ -532,7 +535,7 @@ namespace pad {
         float fx = static_cast<float>(point.x) / area.right;
         float fy = static_cast<float>(point.y) / area.bottom;
 
-        // el mouse de Windows acompana al puntito, escondido, para hacer clic
+        // the hidden system cursor follows the pointer so clicks land there
         ClientToScreen(window, &point);
         SetCursorPos(point.x, point.y);
         GetCursorPos(&lastPoint);
@@ -542,7 +545,7 @@ namespace pad {
             dot = CCDrawNode::create();
             dot->setZOrder(10000);
             OverlayManager::get()->addChild(dot);
-            // circulo blanco con borde negro; el clic sale de su centro
+            // white circle with black border; clicks come from its center
             dot->drawCircle(
                 CCPoint{ 0.f, 0.f }, 4.f, ccColor4F{ 1.f, 1.f, 1.f, 1.f },
                 1.f, ccColor4F{ 0.f, 0.f, 0.f, 1.f }, 32
@@ -553,7 +556,7 @@ namespace pad {
         dot->setVisible(true);
     }
 
-    // --- Sonido por el altavoz del control (solo por cable USB) ---
+    // --- Controller speaker (USB only) ---
     HWAVEOUT speaker = nullptr;
     WAVEHDR header{};
     std::vector<char> deathSound;
@@ -597,12 +600,12 @@ namespace pad {
 
     void playSound(std::vector<char>& sound, char const* name) {
         if (device == INVALID_HANDLE_VALUE || bluetooth) return;
-        // primero se detiene el sonido anterior, que usa estos datos
+        // stop the previous sound first, it uses this buffer
         stopSound();
-        if (!option("sonido") || !loadSound(sound, name)) return;
+        if (!option("sounds") || !loadSound(sound, name)) return;
         UINT id = findSpeaker();
         if (id == WAVE_MAPPER) {
-            log::warn("No encontre el altavoz del DualSense");
+            log::warn("DualSense speaker not found");
             return;
         }
         WAVEFORMATEX format{};
@@ -624,14 +627,14 @@ namespace pad {
         changed = true;
     }
 
-    // --- Color mas comun de la pantalla ---
+    // --- Most common screen color ---
     void sampleScreen() {
         static Clock::time_point next{};
         if (device == INVALID_HANDLE_VALUE || Clock::now() < next) return;
-        if (!Mod::get()->getSettingValue<bool>("luces")) return;
+        if (!Mod::get()->getSettingValue<bool>("lights")) return;
         next = Clock::now() + std::chrono::milliseconds(200);
 
-        // fuera de un nivel: amarillo, para saber que el mod esta funcionando
+        // yellow outside levels so you can tell the mod is running
         if (!PlayLayer::get()) {
             uint8_t const yellow[3] = { 255, 200, 0 };
             if (std::memcmp(color, yellow, 3) != 0) {
@@ -646,7 +649,7 @@ namespace pad {
         int width = view[2], height = view[3];
         if (width < 32 || height < 32) return;
 
-        // se leen solo 8 filas para no bajar los FPS
+        // only 8 rows are read to protect FPS
         static std::vector<uint8_t> row;
         static std::vector<uint32_t> count, red, green, blue;
         row.resize(static_cast<size_t>(width) * 4);
@@ -659,7 +662,7 @@ namespace pad {
             glReadPixels(view[0], y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
             for (int x = 0; x < width; x += 4) {
                 uint8_t const* p = row.data() + x * 4;
-                // el negro no se puede mostrar en la luz
+                // the LED cannot show black
                 if (p[0] < 32 && p[1] < 32 && p[2] < 32) continue;
                 int bin = (p[0] >> 5) * 64 + (p[1] >> 5) * 8 + (p[2] >> 5);
                 ++count[bin];
@@ -677,7 +680,7 @@ namespace pad {
             rgb[1] = green[best] / count[best];
             rgb[2] = blue[best] / count[best];
         }
-        // subir el brillo para que se note en el control
+        // boost brightness so it is visible
         uint32_t top = rgb[0] > rgb[1] ? rgb[0] : rgb[1];
         if (rgb[2] > top) top = rgb[2];
         for (int i = 0; i < 3; ++i) {
@@ -689,8 +692,28 @@ namespace pad {
         }
     }
 
+    // flashes gold for a secret coin and silver-white for a user coin
+    void updateCoins(PlayLayer* layer) {
+        int total = 0;
+        bool golden = false;
+        if (layer->m_collectedItems) {
+            cocos2d::CCDictElement* element;
+            cocos2d::CCDictElement* temp;
+            HASH_ITER(hh, layer->m_collectedItems->m_pElements, element, temp) {
+                auto type = static_cast<GameObject*>(element->getObject())->m_objectType;
+                if (type == GameObjectType::SecretCoin) golden = true;
+                if (type == GameObjectType::SecretCoin || type == GameObjectType::UserCoin) total++;
+            }
+        }
+        if (total > coinCount) {
+            if (golden) flash(255, 190, 0, 600);
+            else flash(200, 220, 255, 600);
+        }
+        coinCount = total;
+    }
+
     void updateLights() {
-        // reenviar de vez en cuando para aplicar cambios de los ajustes
+        // resend periodically to apply setting changes
         static Clock::time_point refresh{};
         if (Clock::now() >= refresh) {
             refresh = Clock::now() + std::chrono::milliseconds(500);
@@ -717,10 +740,29 @@ namespace pad {
         }
         uint8_t mask = 0;
         auto layer = PlayLayer::get();
-        if (option("luces") && option("progreso") && layer && !layer->m_isPlatformer) {
-            int lights = static_cast<int>(layer->getCurrentPercent() / 20.f);
-            if (lights > 5) lights = 5;
-            if (lights > 0) mask = static_cast<uint8_t>((1 << lights) - 1);
+        if (layer) updateCoins(layer);
+        else coinCount = 0;
+
+        float percent = layer ? layer->getCurrentPercent() : 0.f;
+        if (percent > 100.f) percent = 100.f;
+
+        // the bar has a single color zone, so progress is shown as brightness
+        float wanted = layer && !layer->m_isPlatformer ? 0.05f + 0.95f * percent / 100.f : 1.f;
+        if (wanted - progressLevel > 0.01f || progressLevel - wanted > 0.01f) {
+            progressLevel = wanted;
+            changed = true;
+        }
+
+        if (option("lights") && layer) {
+            if (option("led-coins")) {
+                // 1, 2 or 3 dots, centered like Sony's player patterns
+                uint8_t const dots[4] = { 0x00, 0x04, 0x0A, 0x15 };
+                mask = dots[coinCount > 3 ? 3 : coinCount];
+            }
+            else if (option("led-progress") && !layer->m_isPlatformer) {
+                int lights = static_cast<int>(percent / 20.f);
+                if (lights > 0) mask = static_cast<uint8_t>((1 << lights) - 1);
+            }
         }
         if (mask != leds) {
             leds = mask;
@@ -777,10 +819,10 @@ namespace rumble {
     }
 
     void play(float power, int milliseconds) {
-        if (!Mod::get()->getSettingValue<bool>("vibracion")) return;
-        power *= static_cast<float>(Mod::get()->getSettingValue<double>("intensidad"));
+        if (!Mod::get()->getSettingValue<bool>("rumble")) return;
+        power *= static_cast<float>(Mod::get()->getSettingValue<double>("rumble-strength"));
         if (power <= 0.f) return;
-        // una vibracion suave no interrumpe a una mas fuerte
+        // a weak rumble never interrupts a stronger one
         if (active && power < currentPower) return;
         currentPower = power;
         endTime = Clock::now() + std::chrono::milliseconds(milliseconds);
@@ -805,19 +847,19 @@ namespace rumble {
     }
 
     void test() {
-        if (!enabled("vibracion")) {
-            Notification::create("Activa la vibracion y pulsa Apply", NotificationIcon::Warning)->show();
+        if (!enabled("rumble")) {
+            Notification::create("Enable rumble and press Apply", NotificationIcon::Warning)->show();
             return;
         }
         if (pad::device == INVALID_HANDLE_VALUE && !pad::hasXInput()) {
-            Notification::create("No hay control conectado", NotificationIcon::Error)->show();
+            Notification::create("No controller connected", NotificationIcon::Error)->show();
             return;
         }
         active = false;
         play(0.8f, 400);
     }
 
-    // luces y vibracion al ritmo de la musica
+    // music-synced lights and rumble
     void music(float dt) {
         auto engine = FMODAudioEngine::sharedEngine();
         if (!engine || !PlayLayer::get() || pad::inMenu()) {
@@ -828,13 +870,13 @@ namespace rumble {
         float level = engine->getMeteringValue();
         if (level < 0.f) level = 0.f;
 
-        // se compara con el pico reciente, asi sirve con cualquier volumen
+        // relative to the recent peak, so any volume works
         pad::musicPeak -= dt * 0.15f;
         if (level > pad::musicPeak) pad::musicPeak = level;
         if (pad::musicPeak < 0.05f) pad::musicPeak = 0.05f;
         float part = level / pad::musicPeak;
 
-        float wanted = enabled("musica-luz") ? 0.1f + 0.9f * part * part * part : 1.f;
+        float wanted = enabled("light-music") ? 0.1f + 0.9f * part * part * part : 1.f;
         if (wanted - pad::brightness > 0.03f || pad::brightness - wanted > 0.03f) {
             pad::brightness = wanted;
             pad::changed = true;
@@ -846,16 +888,16 @@ namespace rumble {
         pad::musicAverage += (level - pad::musicAverage) * (blend < 1.f ? blend : 1.f);
         auto layer = PlayLayer::get();
         bool alive = layer->m_player1 && !layer->m_player1->m_isDead;
-        if (beat && alive && enabled("musica-vibra") && Clock::now() >= nextBeat) {
+        if (beat && alive && enabled("rumble-music") && Clock::now() >= nextBeat) {
             nextBeat = Clock::now() + std::chrono::milliseconds(200);
             play(0.18f, 60);
         }
     }
 
-    // nave, ola y swing vibran suave mientras se mantiene X
+    // ship, wave and swing hum while Cross is held
     void holdByMode() {
         auto layer = PlayLayer::get();
-        if (!layer || pad::inMenu() || !pad::held[pad::Cross] || !enabled("modos")) return;
+        if (!layer || pad::inMenu() || !pad::held[pad::Cross] || !enabled("rumble-modes")) return;
         auto player = layer->m_player1;
         if (!player || player->m_isDead) return;
         if (player->m_isDart) play(0.22f, 60);
@@ -864,7 +906,7 @@ namespace rumble {
     }
 
     float jumpPower(PlayerObject* player) {
-        if (!enabled("modos")) return 0.25f;
+        if (!enabled("rumble-modes")) return 0.25f;
         if (player->m_isSpider) return 0.5f;
         if (player->m_isRobot) return 0.4f;
         if (player->m_isBall) return 0.35f;
@@ -880,14 +922,24 @@ class $modify(CCEGLView) {
     }
 };
 
-class $modify(GJBaseGameLayer) {
-    void pickupItem(EffectGameObject* object) {
-        if (PlayLayer::get() && object &&
-            (object->m_objectType == GameObjectType::UserCoin ||
-             object->m_objectType == GameObjectType::SecretCoin)) {
-            pad::flash(255, 190, 0, 600);
-        }
-        GJBaseGameLayer::pickupItem(object);
+class $modify(PS5PauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        auto sprite = ButtonSprite::create("PS5");
+        sprite->setScale(0.7f);
+        auto button = CCMenuItemSpriteExtra::create(
+            sprite, this, menu_selector(PS5PauseLayer::onPS5Settings)
+        );
+        auto menu = CCMenu::create();
+        menu->setID("ps5-settings-menu"_spr);
+        menu->addChild(button);
+        menu->setPosition({ 35.f, 35.f });
+        this->addChild(menu, 10);
+    }
+
+    void onPS5Settings(CCObject*) {
+        openSettingsPopup(Mod::get());
     }
 };
 
@@ -895,7 +947,7 @@ class $modify(CCScheduler) {
     void update(float dt) {
         CCScheduler::update(dt);
         rumble::update();
-        // dt puede venir escalado, asi que se limita para el cursor
+        // dt may be time-scaled, so clamp it
         pad::update(dt < 0.05f ? dt : 0.05f);
         rumble::holdByMode();
         rumble::music(dt < 0.05f ? dt : 0.05f);
@@ -905,7 +957,7 @@ class $modify(CCScheduler) {
 class $modify(PlayerObject) {
     void incrementJumps() {
         PlayerObject::incrementJumps();
-        if (rumble::isLevelPlayer(this) && rumble::enabled("salto")) {
+        if (rumble::isLevelPlayer(this) && rumble::enabled("rumble-jump")) {
             rumble::play(rumble::jumpPower(this), 50);
         }
     }
@@ -914,34 +966,34 @@ class $modify(PlayerObject) {
         bool before = m_ringJumpedSincePress;
         PlayerObject::ringJump(object, skipCheck);
         if (!before && m_ringJumpedSincePress &&
-            rumble::isLevelPlayer(this) && rumble::enabled("orbes")) {
+            rumble::isLevelPlayer(this) && rumble::enabled("rumble-orbs")) {
             rumble::play(0.45f, 80);
         }
     }
 
     void bumpPlayer(float bumpMod, int objectType, bool noEffects, GameObject* object) {
         PlayerObject::bumpPlayer(bumpMod, objectType, noEffects, object);
-        if (rumble::isLevelPlayer(this) && rumble::enabled("orbes")) {
+        if (rumble::isLevelPlayer(this) && rumble::enabled("rumble-orbs")) {
             rumble::play(0.5f, 90);
         }
     }
 
     void playerDestroyed(bool noEffects) {
         PlayerObject::playerDestroyed(noEffects);
-        // en modo dual mueren los dos a la vez: sonar una sola vez
+        // both players die together in dual mode: play once
         auto layer = PlayLayer::get();
         if (layer && this == layer->m_player1) {
             pad::flash(255, 0, 0, 700);
             pad::playSound(pad::deathSound, "death.wav");
         }
-        if (rumble::isLevelPlayer(this) && rumble::enabled("muerte")) {
+        if (rumble::isLevelPlayer(this) && rumble::enabled("rumble-death")) {
             rumble::play(1.f, 300);
         }
     }
 };
 
 $execute {
-    geode::ButtonSettingPressedEventV3(Mod::get(), "probar").listen([](std::string_view) {
+    geode::ButtonSettingPressedEventV3(Mod::get(), "rumble-test").listen([](std::string_view) {
         rumble::test();
     }).leak();
 }
@@ -956,7 +1008,7 @@ class $modify(PlayLayer) {
         PlayLayer::levelComplete();
         pad::flash(0, 255, 0, 3000);
         pad::playSound(pad::completeSound, "complete.wav");
-        if (rumble::enabled("completar")) {
+        if (rumble::enabled("rumble-complete")) {
             rumble::play(0.8f, 800);
         }
     }

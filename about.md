@@ -13,5 +13,9 @@
 - **Touchpad click** restarts the level
 - **Pointer** for menus: move with the sticks, click with Cross
 - **Low battery** warning
+- **Pause menu button** to open the settings
+- Optional: light bar progress and coin dots
+
+Made with AI assistance.
 
 Turn Steam Input **off** for Geometry Dash. Windows only.

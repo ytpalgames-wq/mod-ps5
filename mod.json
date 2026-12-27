@@ -3,25 +3,25 @@
     "gd": {
         "win": "2.2091"
     },
-    "id": "micontrol.ps5_vibracion",
+    "id": "ytpalgames.ps5_experience",
     "name": "PS5 Experience",
-    "version": "v2.1.0",
-    "developer": "micontrol",
+    "version": "v2.2.0",
+    "developer": "ytpalgames",
     "description": "Feel every jump: full DualSense support with rumble, lights, controller sounds and a pointer.",
     "settings": {
-        "t-vib": {
+        "title-rumble": {
             "type": "title",
-            "name": "Vibracion"
+            "name": "Rumble"
         },
-        "vibracion": {
+        "rumble": {
             "type": "bool",
-            "name": "Vibracion (activar o desactivar)",
+            "name": "Rumble",
             "default": true
         },
-        "intensidad": {
+        "rumble-strength": {
             "type": "float",
-            "name": "Fuerza de la vibracion",
-            "description": "Fuerza de la vibracion (0 la apaga).",
+            "name": "Rumble strength",
+            "description": "0 turns it off.",
             "default": 1.0,
             "min": 0.0,
             "max": 1.0,
@@ -29,104 +29,116 @@
                 "slider": true
             }
         },
-        "probar": {
+        "rumble-test": {
             "type": "button",
-            "name": "Probar vibracion",
-            "description": "Si cambiaste la fuerza, pulsa Apply antes de probar.",
+            "name": "Test rumble",
+            "description": "Press Apply first if you changed the strength.",
             "buttons": {
-                "probar": "Probar"
+                "rumble-test": "Test"
             }
         },
-        "muerte": {
+        "rumble-death": {
             "type": "bool",
-            "name": "Vibrar al morir",
+            "name": "Rumble on death",
             "default": true
         },
-        "salto": {
+        "rumble-jump": {
             "type": "bool",
-            "name": "Vibrar al saltar",
+            "name": "Rumble on jump",
             "default": true
         },
-        "orbes": {
+        "rumble-orbs": {
             "type": "bool",
-            "name": "Vibrar con orbes y pads",
+            "name": "Rumble on orbs and pads",
             "default": true
         },
-        "completar": {
+        "rumble-complete": {
             "type": "bool",
-            "name": "Vibrar al completar el nivel",
+            "name": "Rumble on level complete",
             "default": true
         },
-        "modos": {
+        "rumble-modes": {
             "type": "bool",
-            "name": "Vibracion segun el modo",
+            "name": "Different rumble per game mode",
             "default": true
         },
-        "musica-vibra": {
+        "rumble-music": {
             "type": "bool",
-            "name": "Vibrar al ritmo de la musica",
+            "name": "Rumble to the music",
             "default": true
         },
-        "t-luz": {
+        "title-lights": {
             "type": "title",
-            "name": "Luces"
+            "name": "Lights"
         },
-        "luces": {
+        "lights": {
             "type": "bool",
-            "name": "Luces (activar o desactivar)",
+            "name": "Lights",
             "default": true
         },
-        "musica-luz": {
+        "light-music": {
             "type": "bool",
-            "name": "Brillo segun la musica",
+            "name": "Brightness follows the music",
             "default": true
         },
-        "record": {
+        "light-progress": {
             "type": "bool",
-            "name": "Parpadeo dorado al hacer record",
+            "default": false,
+            "name": "Light bar fills with level progress",
+            "description": "The bar gets brighter as you advance. Replaces music brightness."
+        },
+        "light-best": {
+            "type": "bool",
+            "name": "Gold blink on new best",
             "default": true
         },
-        "eventos": {
+        "light-events": {
             "type": "bool",
-            "name": "Colores al morir, ganar y recoger monedas",
+            "name": "Colors for death, victory and coins",
             "default": true
         },
-        "progreso": {
+        "led-progress": {
             "type": "bool",
-            "name": "Progreso en las 5 lucecitas",
+            "name": "Level progress on the 5 LEDs",
             "default": true
         },
-        "t-ctl": {
+        "led-coins": {
+            "type": "bool",
+            "default": false,
+            "name": "Coins on the 5 LEDs",
+            "description": "One white dot per coin collected. Replaces LED progress."
+        },
+        "title-controls": {
             "type": "title",
-            "name": "Controles"
+            "name": "Controls"
         },
-        "deslizar": {
+        "touch-pointer": {
             "type": "bool",
-            "name": "Deslizar en el touchpad mueve el puntito",
+            "name": "Swipe the touchpad to move the pointer",
             "default": true
         },
-        "practica": {
+        "practice-buttons": {
             "type": "bool",
-            "name": "Practica: R1 pone y L1 quita",
+            "name": "Practice: R1 adds, L1 removes checkpoints",
             "default": true
         },
-        "reiniciar": {
+        "touch-restart": {
             "type": "bool",
-            "name": "Touchpad reinicia el nivel",
+            "name": "Touchpad click restarts the level",
             "default": true
         },
-        "t-otros": {
+        "title-other": {
             "type": "title",
-            "name": "Sonido y avisos"
+            "name": "Sound and alerts"
         },
-        "sonido": {
+        "sounds": {
             "type": "bool",
-            "name": "Sonidos en el control (USB)",
+            "name": "Controller sounds (USB)",
             "default": true
         },
-        "bateria": {
+        "battery-warning": {
             "type": "bool",
-            "name": "Aviso de bateria baja",
+            "name": "Low battery warning",
             "default": true
         }
     },
