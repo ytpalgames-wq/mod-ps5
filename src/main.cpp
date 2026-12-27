@@ -5,6 +5,7 @@
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/utils/Keyboard.hpp>
 #include <Geode/ui/OverlayManager.hpp>
+#include <Geode/utils/file.hpp>
 
 #include <Windows.h>
 #include <SetupAPI.h>
@@ -23,8 +24,6 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
-#include <fstream>
-#include <iterator>
 #include <vector>
 
 using namespace geode::prelude;
@@ -448,8 +447,9 @@ namespace pad {
 
     bool loadSound() {
         if (!deathSound.empty()) return true;
-        std::ifstream file(Mod::get()->getResourcesDir() / "death.wav", std::ios::binary);
-        std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        auto result = geode::utils::file::readBinary(Mod::get()->getResourcesDir() / "death.wav");
+        if (result.isErr()) return false;
+        auto bytes = result.unwrap();
         size_t pos = 12;
         while (pos + 8 <= bytes.size()) {
             uint32_t size = 0;
