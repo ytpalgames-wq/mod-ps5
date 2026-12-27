@@ -4,20 +4,37 @@
         "win": "2.2091"
     },
     "id": "micontrol.ps5_vibracion",
-    "name": "Vibracion PS5",
-    "version": "v1.4.0",
+    "name": "PS5 Experience",
+    "version": "v2.1.0",
     "developer": "micontrol",
-    "description": "Botones, vibracion, luces y sonido para el DualSense.",
+    "description": "Feel every jump: full DualSense support with rumble, lights, controller sounds and a pointer.",
     "settings": {
+        "t-vib": {
+            "type": "title",
+            "name": "Vibracion"
+        },
+        "vibracion": {
+            "type": "bool",
+            "name": "Vibracion (activar o desactivar)",
+            "default": true
+        },
         "intensidad": {
             "type": "float",
-            "name": "Intensidad",
+            "name": "Fuerza de la vibracion",
             "description": "Fuerza de la vibracion (0 la apaga).",
             "default": 1.0,
             "min": 0.0,
             "max": 1.0,
             "control": {
                 "slider": true
+            }
+        },
+        "probar": {
+            "type": "button",
+            "name": "Probar vibracion",
+            "description": "Si cambiaste la fuerza, pulsa Apply antes de probar.",
+            "buttons": {
+                "probar": "Probar"
             }
         },
         "muerte": {
@@ -40,20 +57,83 @@
             "name": "Vibrar al completar el nivel",
             "default": true
         },
+        "modos": {
+            "type": "bool",
+            "name": "Vibracion segun el modo",
+            "default": true
+        },
+        "musica-vibra": {
+            "type": "bool",
+            "name": "Vibrar al ritmo de la musica",
+            "default": true
+        },
+        "t-luz": {
+            "type": "title",
+            "name": "Luces"
+        },
         "luces": {
             "type": "bool",
-            "name": "Luz segun la pantalla",
+            "name": "Luces (activar o desactivar)",
             "default": true
+        },
+        "musica-luz": {
+            "type": "bool",
+            "name": "Brillo segun la musica",
+            "default": true
+        },
+        "record": {
+            "type": "bool",
+            "name": "Parpadeo dorado al hacer record",
+            "default": true
+        },
+        "eventos": {
+            "type": "bool",
+            "name": "Colores al morir, ganar y recoger monedas",
+            "default": true
+        },
+        "progreso": {
+            "type": "bool",
+            "name": "Progreso en las 5 lucecitas",
+            "default": true
+        },
+        "t-ctl": {
+            "type": "title",
+            "name": "Controles"
+        },
+        "deslizar": {
+            "type": "bool",
+            "name": "Deslizar en el touchpad mueve el puntito",
+            "default": true
+        },
+        "practica": {
+            "type": "bool",
+            "name": "Practica: R1 pone y L1 quita",
+            "default": true
+        },
+        "reiniciar": {
+            "type": "bool",
+            "name": "Touchpad reinicia el nivel",
+            "default": true
+        },
+        "t-otros": {
+            "type": "title",
+            "name": "Sonido y avisos"
         },
         "sonido": {
             "type": "bool",
-            "name": "Sonido de muerte en el control (USB)",
+            "name": "Sonidos en el control (USB)",
+            "default": true
+        },
+        "bateria": {
+            "type": "bool",
+            "name": "Aviso de bateria baja",
             "default": true
         }
     },
     "resources": {
         "files": [
-            "resources/death.wav"
+            "resources/death.wav",
+            "resources/complete.wav"
         ]
     }
 }
