@@ -1,14 +1,19 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/utils/Keyboard.hpp>
+#include <Geode/ui/OverlayManager.hpp>
 
 #include <Windows.h>
 #include <SetupAPI.h>
 #include <hidsdi.h>
 #include <hidpi.h>
 #include <Xinput.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "xinput.lib")
 #pragma comment(lib, "hid.lib")
 #pragma comment(lib, "setupapi.lib")
@@ -17,6 +22,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 using namespace geode::prelude;
@@ -42,6 +50,9 @@ namespace pad {
 
     float wantedRumble = 0.f;
     float sentRumble = 0.f;
+    uint8_t color[3] = { 255, 200, 0 };  // amarillo al conectar
+    bool changed = true;       // hay luz o sonido por enviar
+    bool needLightSetup = true;
 
     enum Button {
         Cross, Circle, Square, Triangle, L1, R1, L2, R2, Create, Options, L3, R3,
@@ -133,8 +144,11 @@ namespace pad {
         for (int i = 0; i < Count; ++i) set(static_cast<Button>(i), false);
     }
 
+    void stopDot();
+
     void close() {
         releaseAll();
+        stopDot();
         if (device != INVALID_HANDLE_VALUE) {
             CancelIo(device);
             DWORD bytes = 0;
@@ -145,6 +159,7 @@ namespace pad {
         device = INVALID_HANDLE_VALUE;
         reading = writing = false;
         sentRumble = 0.f;
+        changed = needLightSetup = true;
     }
 
     bool tryOpen(wchar_t const* path) {
@@ -283,7 +298,7 @@ namespace pad {
         return crc;
     }
 
-    void writeRumble() {
+    void writeOutput() {
         if (device == INVALID_HANDLE_VALUE) return;
         DWORD bytes = 0;
         if (writing) {
@@ -291,7 +306,7 @@ namespace pad {
                 GetLastError() == ERROR_IO_INCOMPLETE) return;
             writing = false;
         }
-        if (wantedRumble == sentRumble) return;
+        if (wantedRumble == sentRumble && !changed) return;
 
         std::memset(output.data(), 0, output.size());
         auto motor = static_cast<uint8_t>(wantedRumble * 255.f);
@@ -310,6 +325,27 @@ namespace pad {
         output[start + 2] = motor;  // derecho
         output[start + 3] = motor;  // izquierdo
 
+        // barra de luz junto al panel tactil
+        if (Mod::get()->getSettingValue<bool>("luces")) {
+            if (bluetooth && needLightSetup) {
+                output[start + 38] = 0x02;
+                output[start + 41] = 0x02;
+            }
+            output[start + 1] |= 0x04;
+            output[start + 44] = color[0];
+            output[start + 45] = color[1];
+            output[start + 46] = color[2];
+        }
+
+        // mandar el audio USB al altavoz del control
+        if (!bluetooth && Mod::get()->getSettingValue<bool>("sonido")) {
+            output[start] |= 0xA0;       // volumen y ruta de audio
+            output[start + 1] |= 0x80;   // ganancia del altavoz
+            output[start + 5] = 0x64;
+            output[start + 7] = 0x30;
+            output[start + 37] = 0x02;
+        }
+
         if (bluetooth) {
             uint8_t const seed = 0xA2;
             uint32_t crc = ~crc32(crc32(0xFFFFFFFFu, &seed, 1), output.data(), 74);
@@ -322,17 +358,220 @@ namespace pad {
             GetLastError() != ERROR_IO_PENDING) return;
         writing = true;
         sentRumble = wantedRumble;
+        changed = needLightSetup = false;
+    }
+
+    // --- Puntito que reemplaza al mouse en los menus ---
+    CCDrawNode* dot = nullptr;
+    bool dotActive = false;
+    POINT lastPoint{};
+    float restX = 0.f;
+    float restY = 0.f;
+
+    void showMouse(bool visible) {
+        if (auto view = CCEGLView::get()) view->showCursor(visible);
+    }
+
+    void stopDot() {
+        if (!dotActive) return;
+        dotActive = false;
+        if (dot) dot->setVisible(false);
+        // jugando, el propio juego decide si se ve el mouse
+        if (inMenu()) showMouse(true);
     }
 
     void moveCursor(float dt) {
-        if (!inMenu() || (stickX == 0.f && stickY == 0.f)) return;
+        if (!inMenu()) {
+            if (dot) dot->setVisible(false);
+            dotActive = false;
+            return;
+        }
+        HWND window = GetForegroundWindow();
         POINT point;
-        if (!GetCursorPos(&point)) return;
-        float const speed = 900.f;
-        SetCursorPos(
-            point.x + static_cast<int>(stickX * speed * dt),
-            point.y + static_cast<int>(stickY * speed * dt)
-        );
+        RECT area;
+        if (!GetCursorPos(&point) || !GetClientRect(window, &area)) return;
+        if (area.right <= 0 || area.bottom <= 0) return;
+
+        bool moving = stickX != 0.f || stickY != 0.f;
+        if (!dotActive) {
+            if (!moving) return;
+            dotActive = true;
+        }
+        // si mueven el mouse de verdad, vuelve el mouse normal
+        else if (point.x != lastPoint.x || point.y != lastPoint.y) {
+            stopDot();
+            return;
+        }
+
+        // guardar las fracciones de pixel para que se mueva suave
+        float const speed = area.bottom * 1.1f;
+        restX += stickX * speed * dt;
+        restY += stickY * speed * dt;
+        int stepX = static_cast<int>(restX);
+        int stepY = static_cast<int>(restY);
+        restX -= stepX;
+        restY -= stepY;
+
+        // el puntito no puede salirse de la ventana del juego
+        ScreenToClient(window, &point);
+        point.x += stepX;
+        point.y += stepY;
+        if (point.x < 0) point.x = 0;
+        if (point.y < 0) point.y = 0;
+        if (point.x >= area.right) point.x = area.right - 1;
+        if (point.y >= area.bottom) point.y = area.bottom - 1;
+        float fx = static_cast<float>(point.x) / area.right;
+        float fy = static_cast<float>(point.y) / area.bottom;
+
+        // el mouse de Windows acompana al puntito, escondido, para hacer clic
+        ClientToScreen(window, &point);
+        SetCursorPos(point.x, point.y);
+        GetCursorPos(&lastPoint);
+        showMouse(false);
+
+        if (!dot) {
+            dot = CCDrawNode::create();
+            dot->setZOrder(10000);
+            OverlayManager::get()->addChild(dot);
+            dot->drawDot(CCPoint{ 0.f, 0.f }, 5.f, ccColor4F{ 0.f, 0.f, 0.f, 1.f });
+            dot->drawDot(CCPoint{ 0.f, 0.f }, 3.5f, ccColor4F{ 1.f, 1.f, 1.f, 1.f });
+        }
+        auto size = CCDirector::get()->getWinSize();
+        dot->setPosition({ fx * size.width, (1.f - fy) * size.height });
+        dot->setVisible(true);
+    }
+
+    // --- Sonido por el altavoz del control (solo por cable USB) ---
+    HWAVEOUT speaker = nullptr;
+    WAVEHDR header{};
+    std::vector<char> deathSound;
+
+    bool loadSound() {
+        if (!deathSound.empty()) return true;
+        std::ifstream file(Mod::get()->getResourcesDir() / "death.wav", std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        size_t pos = 12;
+        while (pos + 8 <= bytes.size()) {
+            uint32_t size = 0;
+            std::memcpy(&size, bytes.data() + pos + 4, 4);
+            if (size > bytes.size() - pos - 8) break;
+            if (std::memcmp(bytes.data() + pos, "data", 4) == 0) {
+                deathSound.assign(bytes.begin() + pos + 8, bytes.begin() + pos + 8 + size);
+                return !deathSound.empty();
+            }
+            pos += 8 + size + (size & 1);
+        }
+        return false;
+    }
+
+    UINT findSpeaker() {
+        for (UINT i = 0; i < waveOutGetNumDevs(); ++i) {
+            WAVEOUTCAPSW caps{};
+            if (waveOutGetDevCapsW(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
+            if (std::wcsstr(caps.szPname, L"Wireless C") || std::wcsstr(caps.szPname, L"DualSense")) return i;
+        }
+        return WAVE_MAPPER;
+    }
+
+    void stopSound() {
+        if (!speaker) return;
+        waveOutReset(speaker);
+        waveOutUnprepareHeader(speaker, &header, sizeof(header));
+        waveOutClose(speaker);
+        speaker = nullptr;
+    }
+
+    void playDeathSound() {
+        if (device == INVALID_HANDLE_VALUE || bluetooth) return;
+        if (!Mod::get()->getSettingValue<bool>("sonido") || !loadSound()) return;
+        stopSound();
+        UINT id = findSpeaker();
+        if (id == WAVE_MAPPER) {
+            log::warn("No encontre el altavoz del DualSense");
+            return;
+        }
+        WAVEFORMATEX format{};
+        format.wFormatTag = WAVE_FORMAT_PCM;
+        format.nChannels = 2;
+        format.nSamplesPerSec = 48000;
+        format.wBitsPerSample = 16;
+        format.nBlockAlign = 4;
+        format.nAvgBytesPerSec = 192000;
+        if (waveOutOpen(&speaker, id, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+            speaker = nullptr;
+            return;
+        }
+        header = {};
+        header.lpData = deathSound.data();
+        header.dwBufferLength = static_cast<DWORD>(deathSound.size());
+        waveOutPrepareHeader(speaker, &header, sizeof(header));
+        waveOutWrite(speaker, &header, sizeof(header));
+        changed = true;
+    }
+
+    // --- Color mas comun de la pantalla ---
+    void sampleScreen() {
+        static Clock::time_point next{};
+        if (device == INVALID_HANDLE_VALUE || Clock::now() < next) return;
+        if (!Mod::get()->getSettingValue<bool>("luces")) return;
+        next = Clock::now() + std::chrono::milliseconds(200);
+
+        // fuera de un nivel: amarillo, para saber que el mod esta funcionando
+        if (!PlayLayer::get()) {
+            uint8_t const yellow[3] = { 255, 200, 0 };
+            if (std::memcmp(color, yellow, 3) != 0) {
+                std::memcpy(color, yellow, 3);
+                changed = true;
+            }
+            return;
+        }
+
+        GLint view[4] = {};
+        glGetIntegerv(GL_VIEWPORT, view);
+        int width = view[2], height = view[3];
+        if (width < 32 || height < 32) return;
+
+        // se leen solo 8 filas para no bajar los FPS
+        static std::vector<uint8_t> row;
+        static std::vector<uint32_t> count, red, green, blue;
+        row.resize(static_cast<size_t>(width) * 4);
+        count.assign(512, 0);
+        red.assign(512, 0);
+        green.assign(512, 0);
+        blue.assign(512, 0);
+        for (int line = 0; line < 8; ++line) {
+            int y = view[1] + height * (2 * line + 1) / 16;
+            glReadPixels(view[0], y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+            for (int x = 0; x < width; x += 4) {
+                uint8_t const* p = row.data() + x * 4;
+                // el negro no se puede mostrar en la luz
+                if (p[0] < 32 && p[1] < 32 && p[2] < 32) continue;
+                int bin = (p[0] >> 5) * 64 + (p[1] >> 5) * 8 + (p[2] >> 5);
+                ++count[bin];
+                red[bin] += p[0];
+                green[bin] += p[1];
+                blue[bin] += p[2];
+            }
+        }
+
+        int best = 0;
+        for (int i = 1; i < 512; ++i) if (count[i] > count[best]) best = i;
+        uint32_t rgb[3] = { 0, 0, 0 };
+        if (count[best] > 0) {
+            rgb[0] = red[best] / count[best];
+            rgb[1] = green[best] / count[best];
+            rgb[2] = blue[best] / count[best];
+        }
+        // subir el brillo para que se note en el control
+        uint32_t top = rgb[0] > rgb[1] ? rgb[0] : rgb[1];
+        if (rgb[2] > top) top = rgb[2];
+        for (int i = 0; i < 3; ++i) {
+            uint8_t value = top ? static_cast<uint8_t>(rgb[i] * 255 / top) : 0;
+            if (value != color[i]) {
+                color[i] = value;
+                changed = true;
+            }
+        }
     }
 
     void update(float dt) {
@@ -348,13 +587,14 @@ namespace pad {
         if (device == INVALID_HANDLE_VALUE) return;
         if (!gameFocused()) {
             releaseAll();
+            stopDot();
             wantedRumble = 0.f;
-            writeRumble();
+            writeOutput();
             return;
         }
         read();
         moveCursor(dt);
-        writeRumble();
+        writeOutput();
     }
 }
 
@@ -367,7 +607,7 @@ namespace rumble {
 
     void send(float power) {
         pad::wantedRumble = power;
-        pad::writeRumble();
+        pad::writeOutput();
 
         XINPUT_VIBRATION v{};
         v.wLeftMotorSpeed = static_cast<WORD>(power * 65535.f);
@@ -408,6 +648,13 @@ namespace rumble {
     }
 }
 
+class $modify(CCEGLView) {
+    void swapBuffers() {
+        pad::sampleScreen();
+        CCEGLView::swapBuffers();
+    }
+};
+
 class $modify(CCScheduler) {
     void update(float dt) {
         CCScheduler::update(dt);
@@ -443,6 +690,9 @@ class $modify(PlayerObject) {
 
     void playerDestroyed(bool noEffects) {
         PlayerObject::playerDestroyed(noEffects);
+        // en modo dual mueren los dos a la vez: sonar una sola vez
+        auto layer = PlayLayer::get();
+        if (layer && this == layer->m_player1) pad::playDeathSound();
         if (rumble::isLevelPlayer(this) && rumble::enabled("muerte")) {
             rumble::play(1.f, 300);
         }

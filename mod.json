@@ -5,9 +5,9 @@
     },
     "id": "micontrol.ps5_vibracion",
     "name": "Vibracion PS5",
-    "version": "v1.1.0",
+    "version": "v1.4.0",
     "developer": "micontrol",
-    "description": "Botones y vibracion del control de PS5 (DualSense).",
+    "description": "Botones, vibracion, luces y sonido para el DualSense.",
     "settings": {
         "intensidad": {
             "type": "float",
@@ -16,11 +16,44 @@
             "default": 1.0,
             "min": 0.0,
             "max": 1.0,
-            "control": { "slider": true }
+            "control": {
+                "slider": true
+            }
         },
-        "muerte": { "type": "bool", "name": "Vibrar al morir", "default": true },
-        "salto": { "type": "bool", "name": "Vibrar al saltar", "default": true },
-        "orbes": { "type": "bool", "name": "Vibrar con orbes y pads", "default": true },
-        "completar": { "type": "bool", "name": "Vibrar al completar el nivel", "default": true }
+        "muerte": {
+            "type": "bool",
+            "name": "Vibrar al morir",
+            "default": true
+        },
+        "salto": {
+            "type": "bool",
+            "name": "Vibrar al saltar",
+            "default": true
+        },
+        "orbes": {
+            "type": "bool",
+            "name": "Vibrar con orbes y pads",
+            "default": true
+        },
+        "completar": {
+            "type": "bool",
+            "name": "Vibrar al completar el nivel",
+            "default": true
+        },
+        "luces": {
+            "type": "bool",
+            "name": "Luz segun la pantalla",
+            "default": true
+        },
+        "sonido": {
+            "type": "bool",
+            "name": "Sonido de muerte en el control (USB)",
+            "default": true
+        }
+    },
+    "resources": {
+        "files": [
+            "resources/death.wav"
+        ]
     }
 }
