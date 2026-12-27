@@ -1,2 +1,2 @@
 # Vibracion PS5
-Vibra al saltar, usar orbes y pads, morir y completar un nivel. Requiere Steam Input activado.
+Usa el DualSense por USB o Bluetooth: botones, flechas, palancas y vibracion.

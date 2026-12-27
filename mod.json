@@ -5,9 +5,9 @@
     },
     "id": "micontrol.ps5_vibracion",
     "name": "Vibracion PS5",
-    "version": "v1.0.0",
+    "version": "v1.1.0",
     "developer": "micontrol",
-    "description": "Vibracion para el control de PS5 (con Steam Input).",
+    "description": "Botones y vibracion del control de PS5 (DualSense).",
     "settings": {
         "intensidad": {
             "type": "float",
