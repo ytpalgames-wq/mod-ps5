@@ -1,0 +1,26 @@
+{
+    "geode": "6.2.0",
+    "gd": {
+        "win": "2.2091"
+    },
+    "id": "micontrol.ps5_vibracion",
+    "name": "Vibracion PS5",
+    "version": "v1.0.0",
+    "developer": "micontrol",
+    "description": "Vibracion para el control de PS5 (con Steam Input).",
+    "settings": {
+        "intensidad": {
+            "type": "float",
+            "name": "Intensidad",
+            "description": "Fuerza de la vibracion (0 la apaga).",
+            "default": 1.0,
+            "min": 0.0,
+            "max": 1.0,
+            "control": { "slider": true }
+        },
+        "muerte": { "type": "bool", "name": "Vibrar al morir", "default": true },
+        "salto": { "type": "bool", "name": "Vibrar al saltar", "default": true },
+        "orbes": { "type": "bool", "name": "Vibrar con orbes y pads", "default": true },
+        "completar": { "type": "bool", "name": "Vibrar al completar el nivel", "default": true }
+    }
+}
