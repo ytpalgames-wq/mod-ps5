@@ -14,7 +14,7 @@
 - **Pointer** for menus: move with the sticks, click with Cross
 - **Low battery** warning
 - **Pause menu button** to open the settings
-- Optional: light bar progress and coin dots
+- Optional: light bar progress, coin dots and all game audio on the controller
 
 Made with AI assistance.
 

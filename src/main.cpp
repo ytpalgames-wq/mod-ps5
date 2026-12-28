@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/CCScheduler.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -8,6 +9,8 @@
 #include <Geode/utils/Keyboard.hpp>
 #include <Geode/ui/OverlayManager.hpp>
 #include <Geode/utils/file.hpp>
+#include <algorithm>
+#include <fmod.hpp>
 
 #include <Windows.h>
 #include <SetupAPI.h>
@@ -25,6 +28,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 #include <cwchar>
 #include <vector>
 
@@ -97,7 +101,8 @@ namespace pad {
     // music brightness (1 = full)
     float brightness = 1.f;
     float progressLevel = 1.f;
-    int coinCount = 0;
+    std::vector<GameObject*> coins;  // coins picked up in this attempt
+    bool routed = false;       // game audio is going to the controller
     float musicPeak = 0.3f;
     float musicAverage = 0.f;
     // touchpad swipe state
@@ -114,8 +119,8 @@ namespace pad {
         blinking = changed = true;
     }
 
-    void flash(uint8_t r, uint8_t g, uint8_t b, int milliseconds) {
-        if (!option("light-events")) return;
+    void flash(uint8_t r, uint8_t g, uint8_t b, int milliseconds, bool coin = false) {
+        if (!option("light-events") && !(coin && option("led-coins"))) return;
         flashColor[0] = r;
         flashColor[1] = g;
         flashColor[2] = b;
@@ -448,7 +453,7 @@ namespace pad {
         output[start + 43] = leds;
 
         // route USB audio to the controller speaker
-        if (!bluetooth && Mod::get()->getSettingValue<bool>("sounds")) {
+        if (!bluetooth && (option("sounds") || option("all-audio"))) {
             output[start] |= 0xA0;       // volume and audio path
             output[start + 1] |= 0x80;   // speaker gain
             output[start + 5] = 0x64;
@@ -602,7 +607,8 @@ namespace pad {
         if (device == INVALID_HANDLE_VALUE || bluetooth) return;
         // stop the previous sound first, it uses this buffer
         stopSound();
-        if (!option("sounds") || !loadSound(sound, name)) return;
+        // with all audio routed, the game's own effect already plays on the controller
+        if (option("all-audio") || !option("sounds") || !loadSound(sound, name)) return;
         UINT id = findSpeaker();
         if (id == WAVE_MAPPER) {
             log::warn("DualSense speaker not found");
@@ -625,6 +631,50 @@ namespace pad {
         waveOutPrepareHeader(speaker, &header, sizeof(header));
         waveOutWrite(speaker, &header, sizeof(header));
         changed = true;
+    }
+
+    // --- Optional: send all game audio to the controller (USB only) ---
+    int previousDriver = 0;
+
+    int findController(FMOD::System* system) {
+        int count = 0;
+        if (system->getNumDrivers(&count) != FMOD_OK) return -1;
+        for (int i = 0; i < count; ++i) {
+            char name[256] = {};
+            if (system->getDriverInfo(i, name, sizeof(name), nullptr, nullptr, nullptr, nullptr) != FMOD_OK) continue;
+            std::string_view text(name);
+            if (text.find("Wireless Controller") != std::string_view::npos ||
+                text.find("DualSense") != std::string_view::npos) return i;
+        }
+        return -1;
+    }
+
+    // checked once a second, so it also recovers after unplugging the controller
+    void routeGameAudio() {
+        static Clock::time_point next{};
+        if (Clock::now() < next) return;
+        next = Clock::now() + std::chrono::seconds(1);
+
+        auto engine = FMODAudioEngine::sharedEngine();
+        if (!engine || !engine->m_system) return;
+        auto system = engine->m_system;
+
+        bool wanted = option("all-audio") && device != INVALID_HANDLE_VALUE && !bluetooth;
+        int target = wanted ? findController(system) : -1;
+        int current = 0;
+        if (system->getDriver(&current) != FMOD_OK) return;
+
+        if (target >= 0) {
+            if (current != target) {
+                if (!routed) previousDriver = current;
+                if (system->setDriver(target) != FMOD_OK) return;
+            }
+            routed = true;
+        }
+        else if (routed) {
+            if (system->setDriver(previousDriver) != FMOD_OK) system->setDriver(0);
+            routed = false;
+        }
     }
 
     // --- Most common screen color ---
@@ -692,24 +742,18 @@ namespace pad {
         }
     }
 
-    // flashes gold for a secret coin and silver-white for a user coin
-    void updateCoins(PlayLayer* layer) {
-        int total = 0;
-        bool golden = false;
-        if (layer->m_collectedItems) {
-            cocos2d::CCDictElement* element;
-            cocos2d::CCDictElement* temp;
-            HASH_ITER(hh, layer->m_collectedItems->m_pElements, element, temp) {
-                auto type = static_cast<GameObject*>(element->getObject())->m_objectType;
-                if (type == GameObjectType::SecretCoin) golden = true;
-                if (type == GameObjectType::SecretCoin || type == GameObjectType::UserCoin) total++;
-            }
-        }
-        if (total > coinCount) {
-            if (golden) flash(255, 190, 0, 600);
-            else flash(200, 220, 255, 600);
-        }
-        coinCount = total;
+    // gold for an official (secret) coin, silver-white for a user coin
+    void addCoin(GameObject* object) {
+        if (!object) return;
+        bool golden = object->m_objectType == GameObjectType::SecretCoin;
+        if (!golden && object->m_objectType != GameObjectType::UserCoin) return;
+        // the game may report the same pickup through more than one function
+        if (std::find(coins.begin(), coins.end(), object) != coins.end()) return;
+        coins.push_back(object);
+        log::info("{} coin picked up ({} this attempt)", golden ? "Gold" : "Silver", coins.size());
+        if (golden) flash(255, 190, 0, 600, true);
+        else flash(200, 220, 255, 600, true);
+        changed = true;
     }
 
     void updateLights() {
@@ -740,8 +784,7 @@ namespace pad {
         }
         uint8_t mask = 0;
         auto layer = PlayLayer::get();
-        if (layer) updateCoins(layer);
-        else coinCount = 0;
+        if (!layer) coins.clear();
 
         float percent = layer ? layer->getCurrentPercent() : 0.f;
         if (percent > 100.f) percent = 100.f;
@@ -757,7 +800,7 @@ namespace pad {
             if (option("led-coins")) {
                 // 1, 2 or 3 dots, centered like Sony's player patterns
                 uint8_t const dots[4] = { 0x00, 0x04, 0x0A, 0x15 };
-                mask = dots[coinCount > 3 ? 3 : coinCount];
+                mask = dots[coins.size() > 3 ? 3 : coins.size()];
             }
             else if (option("led-progress") && !layer->m_isPlatformer) {
                 int lights = static_cast<int>(percent / 20.f);
@@ -775,6 +818,7 @@ namespace pad {
             readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             writeEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         }
+        routeGameAudio();
         if (hasXInput()) {
             if (device != INVALID_HANDLE_VALUE) close();
             return;
@@ -922,6 +966,18 @@ class $modify(CCEGLView) {
     }
 };
 
+class $modify(GJBaseGameLayer) {
+    void pickupItem(EffectGameObject* object) {
+        if (PlayLayer::get()) pad::addCoin(object);
+        GJBaseGameLayer::pickupItem(object);
+    }
+
+    void destroyObject(GameObject* object) {
+        if (PlayLayer::get()) pad::addCoin(object);
+        GJBaseGameLayer::destroyObject(object);
+    }
+};
+
 class $modify(PS5PauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
@@ -999,6 +1055,11 @@ $execute {
 }
 
 class $modify(PlayLayer) {
+    void resetLevel() {
+        pad::coins.clear();
+        PlayLayer::resetLevel();
+    }
+
     void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle) {
         PlayLayer::showNewBest(newReward, orbs, diamonds, demonKey, noRetry, noTitle);
         pad::blink(2500);
