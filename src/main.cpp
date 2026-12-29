@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/CCScheduler.hpp>
+#include <Geode/modify/CCTextInputNode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/ui/GeodeUI.hpp>
@@ -31,6 +32,8 @@
 #include <string_view>
 #include <cwchar>
 #include <vector>
+
+#include "Keyboard.hpp"
 
 using namespace geode::prelude;
 
@@ -83,6 +86,9 @@ namespace pad {
     float stickX = 0.f;
     float stickY = 0.f;
     bool mouseDown = false;
+    Clock::time_point lastClick{};   // last click made with the controller
+    bool typing = false;             // Cross was used on the on-screen keyboard
+    bool jumping[Count] = {};        // face buttons currently acting as jump
     bool dotActive = false;
     bool batteryWarned = false;
     uint8_t leds = 0;
@@ -159,9 +165,58 @@ namespace pad {
         event.mi.dwFlags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
         SendInput(1, &event, sizeof(event));
         mouseDown = down;
+        lastClick = Clock::now();
+    }
+
+    // pointer position in game coordinates
+    CCPoint pointerPosition() {
+        HWND window = GetForegroundWindow();
+        POINT point;
+        RECT area;
+        if (!GetCursorPos(&point) || !ScreenToClient(window, &point) ||
+            !GetClientRect(window, &area) || area.right <= 0 || area.bottom <= 0) return { -1.f, -1.f };
+        auto size = CCDirector::get()->getWinSize();
+        return {
+            size.width * point.x / area.right,
+            size.height * (area.bottom - point.y) / area.bottom
+        };
+    }
+
+    bool isFaceButton(int button) {
+        return button == Cross || button == Circle || button == Square || button == Triangle;
+    }
+
+    // true when the on-screen keyboard used the button
+    bool keyboardInput(Button button, bool down) {
+        if (button == Cross && !down && typing) {
+            typing = false;
+            return true;
+        }
+        if (!osk::isOpen() || !down) return false;
+        if (button == Cross) {
+            typing = osk::press(pointerPosition());
+            return typing;
+        }
+        if (button == Circle) osk::finish();
+        else if (button == Square) osk::erase();
+        else if (button == Triangle) osk::type(" ");
+        else return false;
+        return true;
     }
 
     void send(Button button, bool down) {
+        if (keyboardInput(button, down)) return;
+
+        // in a level all four face buttons jump
+        bool asJump = false;
+        if (isFaceButton(button) && (down ? !inMenu() : jumping[button])) {
+            jumping[button] = down;
+            asJump = true;
+            // keep jumping until the last face button is released
+            for (int other : { Cross, Circle, Square, Triangle }) {
+                if (other != button && jumping[other]) return;
+            }
+        }
         // with the pointer active, Cross only clicks
         if (button == Cross) {
             if (!down && mouseDown) {
@@ -193,7 +248,7 @@ namespace pad {
         if (button == Touch) return;
 
         KeyboardInputData data(
-            keys[button],
+            asJump ? CONTROLLER_A : keys[button],
             down ? KeyboardInputData::Action::Press : KeyboardInputData::Action::Release,
             {},
             geode::utils::getInputTimestamp(),
@@ -223,6 +278,7 @@ namespace pad {
 
     void close() {
         releaseAll();
+        osk::close();
         stopDot();
         if (device != INVALID_HANDLE_VALUE) {
             CancelIo(device);
@@ -834,6 +890,7 @@ namespace pad {
         }
         read();
         moveCursor(dt);
+        osk::update(pointerPosition());
         updateLights();
         writeOutput();
     }
@@ -941,7 +998,8 @@ namespace rumble {
     // ship, wave and swing hum while Cross is held
     void holdByMode() {
         auto layer = PlayLayer::get();
-        if (!layer || pad::inMenu() || !pad::held[pad::Cross] || !enabled("rumble-modes")) return;
+        if (!layer || pad::inMenu() || !(pad::jumping[pad::Cross] || pad::jumping[pad::Circle] ||
+            pad::jumping[pad::Square] || pad::jumping[pad::Triangle]) || !enabled("rumble-modes")) return;
         auto player = layer->m_player1;
         if (!player || player->m_isDead) return;
         if (player->m_isDart) play(0.22f, 60);
@@ -982,8 +1040,10 @@ class $modify(PS5PauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
 
-        auto sprite = ButtonSprite::create("PS5");
-        sprite->setScale(0.7f);
+        auto sprite = CircleButtonSprite::createWithSprite(
+            "button.png"_spr, 1.f, CircleBaseColor::Blue, CircleBaseSize::Medium
+        );
+        if (!sprite) return;
         auto button = CCMenuItemSpriteExtra::create(
             sprite, this, menu_selector(PS5PauseLayer::onPS5Settings)
         );
@@ -996,6 +1056,16 @@ class $modify(PS5PauseLayer, PauseLayer) {
 
     void onPS5Settings(CCObject*) {
         openSettingsPopup(Mod::get());
+    }
+};
+
+class $modify(CCTextInputNode) {
+    void onClickTrackNode(bool selected) {
+        CCTextInputNode::onClickTrackNode(selected);
+        // only a click made with the controller opens the keyboard
+        bool fromController = pad::Clock::now() - pad::lastClick < std::chrono::milliseconds(500);
+        if (selected && fromController) osk::open(this);
+        else if (!selected && osk::input == this) osk::close();
     }
 };
 

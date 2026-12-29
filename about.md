@@ -14,6 +14,8 @@
 - **Pointer** for menus: move with the sticks, click with Cross
 - **Low battery** warning
 - **Pause menu button** to open the settings
+- **On-screen keyboard** when you click a text field with the controller, with the game's emoji picker for comments
+- **All four face buttons** jump in levels
 - Optional: light bar progress, coin dots and all game audio on the controller
 
 Made with AI assistance.

@@ -5,7 +5,7 @@
     },
     "id": "ytpalgames.ps5_experience",
     "name": "PS5 Experience",
-    "version": "v2.6.0",
+    "version": "v2.7.0",
     "developer": "ytpalgames",
     "description": "Feel every jump: full DualSense support with rumble, lights, controller sounds and a pointer.",
     "settings": {
@@ -152,6 +152,9 @@
         "files": [
             "resources/death.wav",
             "resources/complete.wav"
+        ],
+        "sprites": [
+            "resources/button.png"
         ]
     }
 }
